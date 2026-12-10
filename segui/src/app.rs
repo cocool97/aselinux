@@ -15,8 +15,9 @@ use crate::{
         Goto, Nav,
         access_tab::{AccessTab, Mode},
         attribute_tab::AttributeTab,
+        common_tab::CommonTab,
         project_panel::{self, LoadError, PendingFile, ProjectAction, Status},
-        spacing,
+        spacing, theme,
         type_tab::TypeTab,
         windows::{About, Settings, TEXT_SIZE_KEY, info_toggle},
     },
@@ -31,17 +32,36 @@ enum Tab {
     Property,
     Type,
     Attributes,
+    Common,
 }
 
 impl Tab {
-    const ALL: [Self; 4] = [Self::Path, Self::Property, Self::Type, Self::Attributes];
+    const ALL: [Self; 5] = [
+        Self::Path,
+        Self::Property,
+        Self::Type,
+        Self::Attributes,
+        Self::Common,
+    ];
 
     fn label(self) -> &'static str {
         match self {
-            Self::Path => "Search by path",
-            Self::Property => "Search by property",
-            Self::Type => "Type / rules mapping",
-            Self::Attributes => "Attributes / types mapping",
+            Self::Path => "Path",
+            Self::Property => "Property",
+            Self::Type => "Type",
+            Self::Attributes => "Attributes",
+            Self::Common => "Common access",
+        }
+    }
+
+    /// The question the tab answers.
+    fn help(self) -> &'static str {
+        match self {
+            Self::Path => "Which domains can access a file path",
+            Self::Property => "Which domains can read or set a property",
+            Self::Type => "Labels, transitions and rules of a type or attribute",
+            Self::Attributes => "Attributes and the types carrying them",
+            Self::Common => "Targets every selected domain can access",
         }
     }
 }
@@ -73,6 +93,7 @@ pub(crate) struct SeguiApp {
     property_tab: AccessTab,
     type_tab: TypeTab,
     attribute_tab: AttributeTab,
+    common_tab: CommonTab,
     settings: Settings,
     about: About,
     logo: egui::TextureHandle,
@@ -90,6 +111,7 @@ impl SeguiApp {
             .map(PathBuf::from)
             .filter(|d| d.is_dir());
         spacing::apply(&cc.egui_ctx);
+        theme::apply(&cc.egui_ctx);
         let (tx, rx) = channel();
         let mut app = Self {
             ctx: cc.egui_ctx.clone(),
@@ -105,6 +127,7 @@ impl SeguiApp {
             property_tab: AccessTab::new(Mode::Property),
             type_tab: TypeTab::default(),
             attribute_tab: AttributeTab::default(),
+            common_tab: CommonTab::default(),
             settings: Settings::new(&cc.egui_ctx, cc.storage),
             about: About::default(),
             logo: logo::texture(&cc.egui_ctx),
@@ -258,12 +281,12 @@ impl SeguiApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for tab in Tab::ALL {
-                        ui.selectable_value(&mut self.tab, tab, tab.label());
+                        ui.selectable_value(&mut self.tab, tab, tab.label())
+                            .on_hover_text(tab.help());
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         info_toggle(ui, &mut self.about.open, "About");
-                        ui.toggle_value(&mut self.settings.open, "⚙")
-                            .on_hover_text("Settings");
+                        ui.toggle_value(&mut self.settings.open, "Settings");
                     });
                 });
                 ui.separator();
@@ -273,6 +296,7 @@ impl SeguiApp {
                     Tab::Property => self.property_tab.show(ui, project, &mut nav),
                     Tab::Type => self.type_tab.show(ui, project, &mut nav),
                     Tab::Attributes => self.attribute_tab.show(ui, project, &mut nav),
+                    Tab::Common => self.common_tab.show(ui, project, &mut nav),
                 }
             });
         if let Some(goto) = nav {

@@ -3,8 +3,9 @@
 use eframe::egui::{self, RichText};
 
 use super::{
-    Goto, Nav, WARN_COLOR,
+    Goto, Nav, count,
     spacing::{self, PANEL_MARGIN, ROW_PADDING},
+    warn,
     widgets::{scroll_area, type_link},
 };
 use crate::{policy_index::PolicyIndex, project::Project};
@@ -21,7 +22,7 @@ pub(crate) struct AttributeTab {
 impl AttributeTab {
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, project: &Project, nav: &mut Nav) {
         let Some(index) = project.index() else {
-            ui.colored_label(WARN_COLOR, "Load a policy to browse its attributes.");
+            warn(ui, "Load a policy to browse its attributes");
             return;
         };
 
@@ -31,7 +32,7 @@ impl AttributeTab {
             .show(ui, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.filter)
-                        .hint_text("filter attributes (e.g. appdomain)")
+                        .hint_text("Filter attributes")
                         .desired_width(f32::INFINITY),
                 );
                 let needle = self.filter.trim();
@@ -41,7 +42,7 @@ impl AttributeTab {
                     .copied()
                     .filter(|a| a.contains(needle))
                     .collect();
-                ui.weak(format!("{} attribute(s)", attributes.len()));
+                ui.weak(count(attributes.len(), "attribute", "attributes"));
 
                 let row_height = ui.text_style_height(&egui::TextStyle::Body) + ROW_PADDING;
                 scroll_area(ui, "attribute_list_scroll", needle)
@@ -73,15 +74,15 @@ impl AttributeTab {
     fn members_ui(&mut self, ui: &mut egui::Ui, index: &PolicyIndex, nav: &mut Nav) {
         let Some(attribute) = self.selected.as_deref() else {
             ui.centered_and_justified(|ui| {
-                ui.label("Select an attribute to see the types carrying it.");
+                ui.label("Select an attribute to see the types carrying it");
             });
             return;
         };
         let members = index.types_of(attribute);
 
         ui.horizontal(|ui| {
-            ui.label(RichText::new(attribute).heading().strong());
-            ui.label(format!("— {} type(s)", members.len()));
+            ui.label(RichText::new(attribute).heading());
+            ui.weak(count(members.len(), "type", "types"));
         });
         ui.horizontal(|ui| {
             if ui.button("Show rules of this attribute").clicked() {
@@ -91,10 +92,9 @@ impl AttributeTab {
                 ui.ctx().copy_text(members.join("\n"));
             }
             ui.separator();
-            ui.label("🔍");
             ui.add(
                 egui::TextEdit::singleline(&mut self.member_filter)
-                    .hint_text("filter types")
+                    .hint_text("Filter types")
                     .desired_width(220.0),
             );
         });
@@ -107,7 +107,7 @@ impl AttributeTab {
             .filter(|t| t.contains(needle))
             .collect();
         if shown.is_empty() {
-            ui.weak("No type.");
+            ui.weak("No type");
             return;
         }
         let row_height = ui.text_style_height(&egui::TextStyle::Body) + ROW_PADDING;
@@ -118,7 +118,7 @@ impl AttributeTab {
                     ui.horizontal(|ui| {
                         type_link(ui, ty, nav);
                         if index.is_permissive(ty) {
-                            ui.label(RichText::new("permissive").color(WARN_COLOR));
+                            warn(ui, "permissive");
                         }
                     });
                 }

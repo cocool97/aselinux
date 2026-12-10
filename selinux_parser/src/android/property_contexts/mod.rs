@@ -1,5 +1,5 @@
+mod contexts;
 mod parser;
-mod property_contexts;
 
+pub use contexts::{PropertyContext, PropertyContexts, PropertyType};
 pub use parser::PropertyContextsParser;
-pub use property_contexts::{PropertyContext, PropertyContexts, PropertyType};

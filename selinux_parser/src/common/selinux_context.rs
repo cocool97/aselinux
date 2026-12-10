@@ -77,10 +77,9 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
     fn test_parse_missing_context_fields() {
         let input = "u:object_r:";
 
-        let _ = parse_selinux_context(input).expect("cannot parse context");
+        assert!(parse_selinux_context(input).is_err());
     }
 }

@@ -1,14 +1,15 @@
 [package]
 name = "segui"
-authors = ["Corentin LIAUD"]
+authors.workspace = true
 description = "GUI to explore Android SELinux policies and their file/property contexts"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 anyhow = "1"
-eframe = { version = "0.37", features = ["persistence"] }
-egui_extras = "0.37"
+eframe = { version = "0.38", features = ["persistence"] }
+egui_extras = "0.38"
 env_logger = "0.11"
 log = "0.4"
 regex = "1"
@@ -17,3 +18,17 @@ selinux_parser = { path = "../selinux_parser" }
 
 [lints]
 workspace = true
+
+# `cargo deb -p segui` builds `target/debian/segui_<version>-1_<arch>.deb`.
+[package.metadata.deb]
+section = "devel"
+extended-description = "Explore an Android SELinux policy (magiskpolicy --print-rules format) and its *_contexts files."
+depends = "$auto"
+# The file picker goes through the desktop portal (rfd).
+recommends = "xdg-desktop-portal"
+assets = [
+    ["target/release/segui", "usr/bin/", "755"],
+    ["../assets/segui.desktop", "usr/share/applications/", "644"],
+    ["../assets/logo.svg", "usr/share/icons/hicolor/scalable/apps/segui.svg", "644"],
+    ["../assets/logo.png", "usr/share/icons/hicolor/256x256/apps/segui.png", "644"],
+]

@@ -101,7 +101,7 @@ pub(crate) struct LoadedPropertyContexts {
 
 /// A parsed and indexed file, ready to be added to a [`Project`].
 pub(crate) enum LoadedFile {
-    Policy(LoadedPolicy),
+    Policy(Box<LoadedPolicy>),
     FileContexts(LoadedFileContexts),
     PropertyContexts(LoadedPropertyContexts),
 }
@@ -147,10 +147,10 @@ fn parse(kind: FileKind, source: SourceFile, content: &'static str) -> anyhow::R
     Ok(match kind {
         FileKind::MagiskPolicy => {
             let policy = MagiskPolicyParser::parse(content.as_bytes())?;
-            LoadedFile::Policy(LoadedPolicy {
+            LoadedFile::Policy(Box::new(LoadedPolicy {
                 source,
                 index: PolicyIndex::new(Box::leak(Box::new(policy))),
-            })
+            }))
         }
         FileKind::FileContexts => {
             let parsed = FileContextsParser::parse(content.as_bytes())?;
@@ -265,7 +265,7 @@ impl Project {
     /// Adds a loaded file, replacing the current policy if it is one.
     pub(crate) fn insert(&mut self, file: LoadedFile) {
         match file {
-            LoadedFile::Policy(policy) => self.policy = Some(policy),
+            LoadedFile::Policy(policy) => self.policy = Some(*policy),
             LoadedFile::FileContexts(fc) => self.file_contexts.push(fc),
             LoadedFile::PropertyContexts(pc) => self.property_contexts.push(pc),
         }

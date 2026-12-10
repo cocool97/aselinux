@@ -4,6 +4,9 @@
 //! Files given on the command line are loaded at startup when their kind can be
 //! guessed from their name.
 
+// No console window next to the GUI in Windows release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod logo;
 mod policy_index;

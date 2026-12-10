@@ -2,6 +2,8 @@
 
 use eframe::egui::{self, RichText, TextStyle};
 
+use super::widgets::close_button;
+
 /// Storage key of the body text size.
 pub(crate) const TEXT_SIZE_KEY: &str = "text_size";
 
@@ -33,7 +35,7 @@ impl Settings {
 
     pub(crate) fn show(&mut self, ctx: &egui::Context) {
         let mut open = self.open;
-        modal(ctx, "settings", "⚙ Settings", &mut open, |ui| {
+        modal(ctx, "settings", "Settings", &mut open, |ui| {
             egui::Grid::new("settings_grid")
                 .num_columns(2)
                 .spacing([12.0, 8.0])
@@ -104,7 +106,7 @@ impl About {
         modal(ctx, "about", "About segui", &mut self.open, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(96.0, 96.0)));
-                ui.label(RichText::new(env!("CARGO_PKG_NAME")).heading().strong());
+                ui.label(RichText::new(env!("CARGO_PKG_NAME")).heading());
                 ui.label(format!("version {}", env!("CARGO_PKG_VERSION")));
                 ui.add_space(4.0);
                 ui.label(env!("CARGO_PKG_DESCRIPTION"));
@@ -114,7 +116,7 @@ impl About {
                 .num_columns(2)
                 .spacing([12.0, 6.0])
                 .show(ui, |ui| {
-                    ui.strong("Author(s)");
+                    ui.strong("Author");
                     ui.label(env!("CARGO_PKG_AUTHORS").replace(':', ", "));
                     ui.end_row();
 
@@ -131,7 +133,7 @@ impl About {
                     ui.end_row();
                 });
             ui.separator();
-            ui.weak("R&D tool to explore Android SELinux policies.");
+            ui.weak("R&D tool to explore Android SELinux policies");
         });
     }
 }
@@ -154,7 +156,7 @@ fn modal(
         ui.horizontal(|ui| {
             ui.heading(title);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                close = ui.button("✖").on_hover_text("Close (Esc)").clicked();
+                close = close_button(ui, "Close (Esc)");
             });
         });
         ui.separator();

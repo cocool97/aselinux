@@ -2,6 +2,7 @@
 name = "selinux_parser"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 nom = "8.0.0"

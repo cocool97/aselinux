@@ -18,3 +18,14 @@ The workspace contains:
 ```sh
 cargo run --release -p segui -- rules.te selinux/plat_file_contexts selinux/plat_property_contexts
 ```
+
+### Debian package
+
+```sh
+cargo install cargo-deb
+cargo deb -p segui
+sudo apt install ./target/debian/segui_*.deb
+```
+
+The package installs the `segui` binary, its desktop entry and its icon. Build it on Debian or Ubuntu:
+its runtime dependencies are detected with `dpkg-shlibdeps`.

@@ -1,6 +1,6 @@
 //! Formatting helpers and widgets shared by the search tabs.
 
-use std::hash::Hash;
+use std::{collections::BTreeSet, hash::Hash};
 
 use eframe::egui::{self, Label, RichText};
 use egui_extras::{Column, TableBuilder};
@@ -9,14 +9,16 @@ use selinux_parser::{
     common::{AccessVectorKind, FileType, SELinuxContext},
 };
 
-use super::{Goto, Nav, WARN_COLOR, query::QueryOptions, spacing::ROW_PADDING};
+use super::{
+    Goto, Nav, count,
+    query::{QueryOptions, as_strs},
+    spacing::ROW_PADDING,
+    theme,
+};
 use crate::{
-    policy_index::{Direction, HitName, RuleHit},
+    policy_index::{Direction, HitName, PolicyIndex, RuleHit, Side},
     project::Candidate,
 };
-
-/// Tooltip of the class and permission filters.
-const TERM_HELP: &str = "Matches word prefixes: \"exec\" finds execute and execute_no_trans.\nEnd a word with $ for an exact match (e.g. file$).";
 
 /// Whether `content` differs from the one shown last frame by the widget `id`.
 ///
@@ -95,20 +97,28 @@ pub(crate) fn type_link(ui: &mut egui::Ui, name: &str, nav: &mut Nav) {
     }
 }
 
-fn name_cell(ui: &mut egui::Ui, hit_name: HitName, nav: &mut Nav) {
-    type_link(ui, hit_name.name, nav);
+/// A side of a rule; the searched name stands out from the other side.
+fn name_cell(ui: &mut egui::Ui, hit_name: HitName, is_subject: bool, nav: &mut Nav) {
+    if is_subject {
+        let text = RichText::new(hit_name.name).strong();
+        if ui.link(text).on_hover_text("Open").clicked() {
+            *nav = Some(Goto::Name(hit_name.name.to_owned()));
+        }
+    } else {
+        type_link(ui, hit_name.name, nav);
+    }
     if let Some(via) = hit_name.via {
         ui.weak("via");
         type_link(ui, via, nav);
     }
 }
 
-/// Edits rule lookup options. `classes` feeds the class picker.
+/// Edits rule lookup options, picking classes and permissions from those of `index`.
 pub(crate) fn options_ui(
     ui: &mut egui::Ui,
     options: &mut QueryOptions,
     text_filter: &mut String,
-    classes: &[&str],
+    index: &PolicyIndex,
     show_direction: bool,
 ) {
     ui.horizontal_wrapped(|ui| {
@@ -132,39 +142,14 @@ pub(crate) fn options_ui(
     });
     ui.horizontal_wrapped(|ui| {
         ui.label("Classes:");
-        ui.add(
-            egui::TextEdit::singleline(&mut options.classes)
-                .hint_text("file, dir…")
-                .desired_width(180.0),
-        )
-        .on_hover_text(TERM_HELP);
-        egui::ComboBox::from_id_salt("class_picker")
-            .selected_text("+")
-            .width(40.0)
-            .show_ui(ui, |ui| {
-                for class in classes {
-                    if ui.selectable_label(false, *class).clicked() {
-                        if !options.classes.trim().is_empty() {
-                            options.classes.push_str(", ");
-                        }
-                        // Exact match: picking `file` must not also select `filesystem`.
-                        options.classes.push_str(class);
-                        options.classes.push('$');
-                    }
-                }
-            });
+        multi_select(ui, "classes", &index.classes, &mut options.classes, "any");
         ui.label("Permissions (any of):");
-        ui.add(
-            egui::TextEdit::singleline(&mut options.perms)
-                .hint_text("read, exec…")
-                .desired_width(220.0),
-        )
-        .on_hover_text(TERM_HELP);
+        let perms = index.perms_of(&as_strs(&options.classes));
+        multi_select(ui, "perms", &perms, &mut options.perms, "any");
         ui.separator();
-        ui.label("🔍");
         ui.add(
             egui::TextEdit::singleline(text_filter)
-                .hint_text("filter results")
+                .hint_text("Filter results")
                 .desired_width(180.0),
         );
     });
@@ -200,16 +185,16 @@ pub(crate) fn rules_table(
         .collect();
     // Only the text filter hides rules: the other filters are part of the query.
     ui.label(if needle.is_empty() {
-        format!("{} rule(s)", hits.len())
+        count(hits.len(), "rule", "rules")
     } else {
         format!(
-            "{} rule(s) out of {} containing \"{needle}\"",
-            rows.len(),
+            "{} out of {} containing \"{needle}\"",
+            count(rows.len(), "rule", "rules"),
             hits.len()
         )
     });
 
-    let row_height = ui.text_style_height(&egui::TextStyle::Body) + ROW_PADDING;
+    let row_height = ui.text_style_height(&egui::TextStyle::Body);
     let changed = content_changed(ui, id, (content, needle));
     let mut table = TableBuilder::new(ui);
     if changed {
@@ -217,7 +202,6 @@ pub(crate) fn rules_table(
     }
     table
         .id_salt(id)
-        .striped(true)
         .resizable(true)
         .auto_shrink(false)
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
@@ -237,15 +221,20 @@ pub(crate) fn rules_table(
             body.rows(row_height, rows.len(), |mut row| {
                 let hit = rows[row.index()];
                 row.col(|ui| {
-                    let label = kind_label(hit.rule.kind);
-                    if hit.rule.kind == AccessVectorKind::Allow {
-                        ui.label(label);
+                    // Granted access in the accent, the kinds granting nothing in amber.
+                    let color = if hit.rule.kind == AccessVectorKind::Allow {
+                        theme::accent(ui)
                     } else {
-                        ui.label(RichText::new(label).color(WARN_COLOR));
-                    }
+                        ui.visuals().warn_fg_color
+                    };
+                    ui.label(
+                        RichText::new(kind_label(hit.rule.kind))
+                            .monospace()
+                            .color(color),
+                    );
                 });
-                row.col(|ui| name_cell(ui, hit.source, nav));
-                row.col(|ui| name_cell(ui, hit.target, nav));
+                row.col(|ui| name_cell(ui, hit.source, hit.side == Side::Source, nav));
+                row.col(|ui| name_cell(ui, hit.target, hit.side == Side::Target, nav));
                 row.col(|ui| {
                     ui.label(hit.rule.class);
                 });
@@ -287,7 +276,7 @@ pub(crate) fn candidates_grid(
                     if selected.is_some() {
                         ui.strong("");
                     }
-                    for title in ["Origin", "Pattern", "File type", "Type"] {
+                    for title in ["Origin", "Pattern", "File type", "Context"] {
                         ui.strong(title);
                     }
                     ui.end_row();
@@ -298,16 +287,137 @@ pub(crate) fn candidates_grid(
                         ui.label(candidate.origin.to_string());
                         ui.monospace(candidate.pattern);
                         ui.monospace(file_type_label(candidate.file_type));
-                        let ty = candidate.context.r#type;
-                        if ui
-                            .link(ty)
-                            .on_hover_text(context_string(candidate.context))
-                            .clicked()
-                        {
-                            *nav = Some(Goto::Name(ty.to_owned()));
-                        }
+                        context_cell(ui, candidate.context, nav);
                         ui.end_row();
                     }
                 });
         });
+}
+
+/// Drop-down list of checkboxes with a search field, editing the `selected` names.
+pub(crate) fn multi_select(
+    ui: &mut egui::Ui,
+    id: &str,
+    items: &[&str],
+    selected: &mut BTreeSet<String>,
+    placeholder: &str,
+) {
+    // The search text is UI state, kept out of the options it would invalidate.
+    let search_id = ui.scope_id().with(id).with("search");
+    let mut search: String = ui.data_mut(|d| d.get_temp(search_id)).unwrap_or_default();
+    let summary = if selected.is_empty() {
+        placeholder.to_owned()
+    } else {
+        selected
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(summary)
+        .width(320.0)
+        .height(f32::INFINITY)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            // Fixed size: a popup fitted to its content jumps around as the search filters it.
+            ui.set_width(320.0);
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut search)
+                        .hint_text("Search")
+                        .desired_width(220.0),
+                )
+                .request_focus();
+                if ui.button("Clear").clicked() {
+                    selected.clear();
+                }
+            });
+            ui.separator();
+            let needle = search.trim();
+            // Selected names first, so they stay reachable whatever the search.
+            let shown: Vec<&str> = items
+                .iter()
+                .copied()
+                .filter(|i| selected.contains(*i))
+                .chain(
+                    items
+                        .iter()
+                        .copied()
+                        .filter(|i| !selected.contains(*i) && i.contains(needle)),
+                )
+                .collect();
+            let row_height = ui.text_style_height(&egui::TextStyle::Body) + ROW_PADDING;
+            // Back to the top when the search changes, or a scrolled list may look empty.
+            scroll_area(ui, id, needle)
+                .max_height(320.0)
+                .auto_shrink(false)
+                .show_rows(ui, row_height, shown.len(), |ui, range| {
+                    for item in &shown[range] {
+                        let mut checked = selected.contains(*item);
+                        if ui.checkbox(&mut checked, *item).changed() {
+                            if checked {
+                                selected.insert((*item).to_owned());
+                            } else {
+                                selected.remove(*item);
+                            }
+                        }
+                    }
+                });
+        });
+    ui.data_mut(|d| d.insert_temp(search_id, search));
+}
+
+/// A full context in monospace, its type standing out and opening it on click:
+/// `u:object_r:`**`logcat_exec`**`:s0`.
+pub(crate) fn context_cell(ui: &mut egui::Ui, context: &SELinuxContext<'_>, nav: &mut Nav) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.weak(RichText::new(format!("{}:{}:", context.user, context.role)).monospace());
+        let ty = context.r#type;
+        if ui
+            .link(RichText::new(ty).monospace().strong())
+            .on_hover_text("Open")
+            .clicked()
+        {
+            *nav = Some(Goto::Name(ty.to_owned()));
+        }
+        if let Some(level) = context.level {
+            ui.weak(RichText::new(format!(":{level}")).monospace());
+        }
+    })
+    .response
+    .context_menu(|ui| {
+        if ui.button("Copy context").clicked() {
+            ui.ctx().copy_text(context_string(context));
+            ui.close();
+        }
+    });
+}
+
+/// A small button showing a drawn cross; returns whether it was clicked.
+///
+/// Drawn rather than the `✖` glyph, which egui's bundled fonts render as an emoji.
+pub(crate) fn close_button(ui: &mut egui::Ui, tooltip: &str) -> bool {
+    let side = ui.text_style_height(&egui::TextStyle::Body);
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
+    let visuals = ui.style().interact(&response);
+    let painter = ui.painter();
+    if response.hovered() {
+        painter.rect_filled(rect, 4.0, visuals.weak_bg_fill);
+    }
+    let arm = side * 0.2;
+    let stroke = egui::Stroke::new(1.5, visuals.fg_stroke.color);
+    let c = rect.center();
+    painter.line_segment(
+        [c + egui::vec2(-arm, -arm), c + egui::vec2(arm, arm)],
+        stroke,
+    );
+    painter.line_segment(
+        [c + egui::vec2(-arm, arm), c + egui::vec2(arm, -arm)],
+        stroke,
+    );
+    response.on_hover_text(tooltip).clicked()
 }

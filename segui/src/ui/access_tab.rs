@@ -5,9 +5,12 @@ use eframe::egui::{self, RichText};
 use selinux_parser::common::FileType;
 
 use super::{
-    Nav, WARN_COLOR,
-    query::{Cached, HitsKey, QueryOptions},
-    widgets::{candidates_grid, file_type_label, options_ui, rules_table, scroll_area, type_link},
+    Nav, count,
+    query::{Cached, HitsKey, QueryOptions, as_strs},
+    warn,
+    widgets::{
+        candidates_grid, context_cell, file_type_label, options_ui, rules_table, scroll_area,
+    },
 };
 use crate::{
     policy_index::{Direction, RuleHit},
@@ -24,38 +27,51 @@ pub(crate) enum Mode {
 /// Class and permission filters answering a common question.
 struct Preset {
     label: &'static str,
-    classes: &'static str,
-    perms: &'static str,
+    classes: &'static [&'static str],
+    perms: &'static [&'static str],
+}
+
+impl Preset {
+    /// Whether `options` still has exactly the filters of the preset.
+    fn is_active(&self, options: &QueryOptions) -> bool {
+        as_strs(&options.classes) == self.classes && as_strs(&options.perms) == self.perms
+    }
+
+    fn apply(&self, options: &mut QueryOptions) {
+        options.classes = self.classes.iter().map(|&c| c.to_owned()).collect();
+        options.perms = self.perms.iter().map(|&p| p.to_owned()).collect();
+    }
 }
 
 const PATH_PRESETS: &[Preset] = &[
     Preset {
         label: "read",
-        classes: "file, dir, lnk_file, chr_file, blk_file",
-        perms: "read, open",
+        // Sorted, like the sets they are compared with.
+        classes: &["blk_file", "chr_file", "dir", "file", "lnk_file"],
+        perms: &["open", "read"],
     },
     Preset {
         label: "write",
-        classes: "file, dir, chr_file, blk_file",
-        perms: "write, append, add_name, create",
+        classes: &["blk_file", "chr_file", "dir", "file"],
+        perms: &["add_name", "append", "create", "write"],
     },
     Preset {
         label: "execute",
-        classes: "file",
-        perms: "execute, execute_no_trans, entrypoint",
+        classes: &["file"],
+        perms: &["entrypoint", "execute", "execute_no_trans"],
     },
 ];
 
 const PROPERTY_PRESETS: &[Preset] = &[
     Preset {
         label: "read",
-        classes: "file",
-        perms: "read, open",
+        classes: &["file"],
+        perms: &["open", "read"],
     },
     Preset {
         label: "write (set)",
-        classes: "property_service",
-        perms: "set",
+        classes: &["property_service"],
+        perms: &["set"],
     },
 ];
 
@@ -97,10 +113,10 @@ impl Mode {
     fn missing_files(self, project: &Project) -> Option<&'static str> {
         match self {
             Self::Path if project.file_contexts().is_empty() && project.index().is_none() => {
-                Some("No file_contexts or policy loaded.")
+                Some("No file_contexts or policy loaded")
             }
             Self::Property if project.property_contexts().is_empty() => {
-                Some("No property_contexts loaded.")
+                Some("No property_contexts loaded")
             }
             _ => None,
         }
@@ -187,7 +203,7 @@ impl AccessTab {
             return;
         }
         if let Some(missing) = self.mode.missing_files(project) {
-            ui.colored_label(WARN_COLOR, missing);
+            warn(ui, missing);
             return;
         }
 
@@ -211,18 +227,12 @@ impl AccessTab {
         };
 
         let Some(index) = project.index() else {
-            ui.colored_label(WARN_COLOR, "Load a policy to see the rules.");
+            warn(ui, "Load a policy to see the rules");
             return;
         };
         ui.separator();
         self.presets_ui(ui);
-        options_ui(
-            ui,
-            &mut self.options,
-            &mut self.text_filter,
-            &index.classes,
-            false,
-        );
+        options_ui(ui, &mut self.options, &mut self.text_filter, index, false);
         self.hits.update(
             (project.generation(), ty.to_owned(), self.options.clone()),
             |(_, subject, options)| options.run(index, subject),
@@ -265,12 +275,12 @@ impl AccessTab {
     fn candidates_section(&mut self, ui: &mut egui::Ui, nav: &mut Nav) -> Option<&'static str> {
         let candidates = self.candidates.value();
         if candidates.is_empty() {
-            ui.colored_label(WARN_COLOR, "No matching entry.");
+            warn(ui, "No matching entry");
             return None;
         }
         ui.label(format!(
-            "{} matching entry(ies), the first one is the one used on the device:",
-            candidates.len()
+            "{}, the first one is used on the device",
+            count(candidates.len(), "matching entry", "matching entries")
         ));
         candidates_grid(
             ui,
@@ -289,13 +299,14 @@ impl AccessTab {
             ui.label(RichText::new("Who can").strong());
             // A preset is highlighted while the filters still match it.
             for preset in self.mode.presets() {
-                let active = options.classes == preset.classes && options.perms == preset.perms;
-                if ui.selectable_label(active, preset.label).clicked() {
-                    preset.classes.clone_into(&mut options.classes);
-                    preset.perms.clone_into(&mut options.perms);
+                if ui
+                    .selectable_label(preset.is_active(options), preset.label)
+                    .clicked()
+                {
+                    preset.apply(options);
                 }
             }
-            let all = options.classes.trim().is_empty() && options.perms.trim().is_empty();
+            let all = options.classes.is_empty() && options.perms.is_empty();
             if ui.selectable_label(all, "anything").clicked() {
                 options.classes.clear();
                 options.perms.clear();
@@ -316,8 +327,12 @@ fn completions_section(
     }
     let mut picked = None;
     egui::CollapsingHeader::new(format!(
-        "{} more specific entry(ies) starting with the input",
-        completions.len()
+        "{} starting with the input",
+        count(
+            completions.len(),
+            "more specific entry",
+            "more specific entries"
+        )
     ))
     .id_salt("access_completions")
     .default_open(true)
@@ -330,7 +345,7 @@ fn completions_section(
                     .striped(true)
                     .num_columns(4)
                     .show(ui, |ui| {
-                        for title in ["Origin", "Pattern", "File type", "Type"] {
+                        for title in ["Origin", "Pattern", "File type", "Context"] {
                             ui.strong(title);
                         }
                         ui.end_row();
@@ -349,11 +364,24 @@ fn completions_section(
                                 ui.monospace(c.pattern);
                             }
                             ui.monospace(file_type_label(c.file_type));
-                            type_link(ui, c.context.r#type, nav);
+                            context_cell(ui, c.context, nav);
                             ui.end_row();
                         }
                     });
             });
     });
     picked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PATH_PRESETS, PROPERTY_PRESETS};
+
+    #[test]
+    fn presets_are_sorted_like_the_sets_they_are_compared_with() {
+        for preset in PATH_PRESETS.iter().chain(PROPERTY_PRESETS) {
+            assert!(preset.classes.is_sorted(), "{}", preset.label);
+            assert!(preset.perms.is_sorted(), "{}", preset.label);
+        }
+    }
 }

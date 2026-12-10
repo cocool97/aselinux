@@ -3,9 +3,9 @@
 use eframe::egui::{self, RichText};
 
 use super::{
-    Nav, WARN_COLOR,
+    Nav, count,
     query::{Cached, HitsKey, QueryOptions},
-    subject_of,
+    subject_of, warn,
     widgets::{candidates_grid, options_ui, rules_table, scroll_area, type_link},
 };
 use crate::{
@@ -63,17 +63,14 @@ impl TypeTab {
         });
 
         let Some(index) = project.index() else {
-            ui.colored_label(WARN_COLOR, "No policy loaded: only labels are shown.");
+            warn(ui, "No policy loaded, only labels are shown");
             labels_section(ui, self.labels.value(), &subject, nav);
             return;
         };
 
         match index.name_kind(&subject) {
             NameKind::Unknown => {
-                ui.colored_label(
-                    WARN_COLOR,
-                    format!("\"{subject}\" is unknown to the policy."),
-                );
+                warn(ui, format!("\"{subject}\" is unknown to the policy"));
                 suggestions(ui, index, &subject, nav);
                 labels_section(ui, self.labels.value(), &subject, nav);
                 return;
@@ -93,13 +90,7 @@ impl TypeTab {
         });
         ui.separator();
 
-        options_ui(
-            ui,
-            &mut self.options,
-            &mut self.text_filter,
-            &index.classes,
-            true,
-        );
+        options_ui(ui, &mut self.options, &mut self.text_filter, index, true);
         self.hits.update(
             (generation, subject, self.options.clone()),
             |(_, subject, options)| options.run(index, subject),
@@ -128,7 +119,7 @@ fn suggestions(ui: &mut egui::Ui, index: &PolicyIndex, partial: &str, nav: &mut 
     // Names starting with the input first.
     found.sort_by_key(|n| !n.starts_with(partial));
     ui.horizontal_wrapped(|ui| {
-        ui.label(format!("Suggestions ({}) :", found.len()));
+        ui.label(format!("Suggestions ({})", found.len()));
         for name in found.iter().take(MAX_SUGGESTIONS) {
             type_link(ui, name, nav);
         }
@@ -142,7 +133,7 @@ fn type_header(ui: &mut egui::Ui, index: &PolicyIndex, ty: &str, nav: &mut Nav) 
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(format!("type {ty}")).strong().monospace());
         if index.is_permissive(ty) {
-            ui.label(RichText::new("permissive").color(WARN_COLOR).strong());
+            warn(ui, "permissive");
         }
         ui.separator();
         ui.label("attributes:");
@@ -164,20 +155,23 @@ fn attribute_header(ui: &mut egui::Ui, index: &PolicyIndex, attribute: &str, nav
             .strong()
             .monospace(),
     );
-    egui::CollapsingHeader::new(format!("{} type(s) with this attribute", types.len()))
-        .id_salt("attribute_types")
-        .show(ui, |ui| {
-            scroll_area(ui, "attribute_types_scroll", attribute)
-                .max_height(150.0)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for ty in types {
-                            type_link(ui, ty, nav);
-                        }
-                    });
+    egui::CollapsingHeader::new(format!(
+        "{} with this attribute",
+        count(types.len(), "type", "types")
+    ))
+    .id_salt("attribute_types")
+    .show(ui, |ui| {
+        scroll_area(ui, "attribute_types_scroll", attribute)
+            .max_height(150.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for ty in types {
+                        type_link(ui, ty, nav);
+                    }
                 });
-        });
+            });
+    });
 }
 
 fn labels_section(ui: &mut egui::Ui, labels: &[Candidate], subject: &str, nav: &mut Nav) {
@@ -189,7 +183,7 @@ fn labels_section(ui: &mut egui::Ui, labels: &[Candidate], subject: &str, nav: &
     .default_open(true)
     .show(ui, |ui| {
         if labels.is_empty() {
-            ui.weak("No entry in the loaded *_contexts.");
+            ui.weak("No entry in the loaded *_contexts");
         } else {
             candidates_grid(ui, "type_labels_grid", labels, subject, None, nav);
         }

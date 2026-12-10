@@ -2,16 +2,27 @@
 
 pub(crate) mod access_tab;
 pub(crate) mod attribute_tab;
+pub(crate) mod common_tab;
 pub(crate) mod project_panel;
 pub(crate) mod query;
 pub(crate) mod spacing;
+pub(crate) mod theme;
 pub(crate) mod type_tab;
 pub(crate) mod widgets;
 pub(crate) mod windows;
 
-use eframe::egui::Color32;
+use eframe::egui;
 
-pub(crate) const WARN_COLOR: Color32 = Color32::from_rgb(230, 160, 60);
+/// A label in the warning color of the current theme.
+pub(crate) fn warn(ui: &mut egui::Ui, text: impl Into<egui::RichText>) -> egui::Response {
+    let color = ui.visuals().warn_fg_color;
+    ui.colored_label(color, text)
+}
+
+/// `n` followed by the singular or plural noun: `1 rule`, `3 rules`.
+pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
 
 /// Navigation request, set by clickable widgets.
 pub(crate) enum Goto {
@@ -31,7 +42,13 @@ pub(crate) fn subject_of(input: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::subject_of;
+    use super::{count, subject_of};
+
+    #[test]
+    fn count_picks_the_plural() {
+        assert_eq!(count(1, "entry", "entries"), "1 entry");
+        assert_eq!(count(0, "entry", "entries"), "0 entries");
+    }
 
     #[test]
     fn subject_is_the_type_of_a_context() {

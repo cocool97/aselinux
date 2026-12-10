@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, RichText};
 
-use super::WARN_COLOR;
+use super::{count, warn, widgets::close_button};
 use crate::project::{FileKind, Project, SourceFile, display_name};
 
 /// A file picked or dropped by the user, waiting for its kind to be confirmed.
@@ -67,7 +67,7 @@ pub(crate) fn show(
 fn add_files_section(ui: &mut egui::Ui, status: &Status) -> Option<ProjectAction> {
     let mut action = None;
     ui.horizontal(|ui| {
-        let button = egui::Button::new("➕ Add files…");
+        let button = egui::Button::new("Add files…");
         if ui.add_enabled(!status.picking, button).clicked() {
             action = Some(ProjectAction::PickFiles);
         }
@@ -75,11 +75,14 @@ fn add_files_section(ui: &mut egui::Ui, status: &Status) -> Option<ProjectAction
             ui.spinner();
         }
     });
-    ui.weak("…or drag and drop files into the window.");
+    ui.weak("Or drop files here");
     if status.loading > 0 {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(format!("Loading {} file(s)…", status.loading));
+            ui.label(format!(
+                "Loading {}…",
+                count(status.loading, "file", "files")
+            ));
         });
     }
     action
@@ -97,15 +100,13 @@ fn errors_section(ui: &mut egui::Ui, errors: &mut Vec<LoadError>) {
                     let title = format!("Failed: {}", display_name(&error.path));
                     ui.colored_label(error_color, RichText::new(title).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("✖").on_hover_text("Dismiss").clicked() {
+                        if close_button(ui, "Dismiss") {
                             dismissed = Some(i);
                         }
                     });
                 });
                 ui.label(&error.message);
-                ui.weak(
-                    "The file was moved back to \"To load\": check its type and load it again.",
-                );
+                ui.weak("Moved back to \"To load\": check its type and load it again");
             });
     }
     if let Some(i) = dismissed {
@@ -120,7 +121,7 @@ fn pending_section(ui: &mut egui::Ui, pending: &mut Vec<PendingFile>) -> Option<
     let mut cancelled = None;
     for (i, file) in pending.iter_mut().enumerate() {
         ui.horizontal(|ui| {
-            if ui.small_button("✖").on_hover_text("Cancel").clicked() {
+            if close_button(ui, "Cancel") {
                 cancelled = Some(i);
             }
             ui.label(RichText::new(display_name(&file.path)).monospace())
@@ -180,9 +181,8 @@ fn loaded_files_section(ui: &mut egui::Ui, project: &Project) -> Option<ProjectA
         }
         if !fc.index.errors.is_empty() {
             ui.indent(("fc_errors", i), |ui| {
-                let message = format!("{} invalid regex(es)", fc.index.errors.len());
-                ui.colored_label(WARN_COLOR, message)
-                    .on_hover_text(fc.index.errors.join("\n"));
+                let message = count(fc.index.errors.len(), "invalid regex", "invalid regexes");
+                warn(ui, message).on_hover_text(fc.index.errors.join("\n"));
             });
         }
     }
@@ -209,10 +209,7 @@ fn loaded_files_section(ui: &mut egui::Ui, project: &Project) -> Option<ProjectA
 fn file_row(ui: &mut egui::Ui, source: &SourceFile, detail: &str) -> bool {
     let mut remove = false;
     ui.horizontal(|ui| {
-        remove = ui
-            .small_button("✖")
-            .on_hover_text("Remove from the project")
-            .clicked();
+        remove = close_button(ui, "Remove from the project");
         ui.label(RichText::new(source.name).monospace())
             .on_hover_text(source.path.display().to_string());
     });

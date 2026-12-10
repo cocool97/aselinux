@@ -11,13 +11,13 @@ pub(crate) const ROW_PADDING: f32 = 8.0;
 pub(crate) fn apply(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
         let spacing = &mut style.spacing;
-        spacing.item_spacing = vec2(10.0, 6.0);
-        spacing.button_padding = vec2(10.0, 4.0);
-        spacing.interact_size.y = 22.0;
+        spacing.item_spacing = vec2(8.0, 8.0);
+        spacing.button_padding = vec2(8.0, 4.0);
+        spacing.interact_size.y = 24.0;
         spacing.indent = 20.0;
-        spacing.window_margin = Margin::same(14);
+        spacing.window_margin = Margin::same(16);
         // Also the margin of modals and combo box popups.
-        spacing.menu_margin = Margin::same(10);
+        spacing.menu_margin = Margin::same(8);
     });
 }
 

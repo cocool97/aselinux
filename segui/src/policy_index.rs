@@ -1,6 +1,6 @@
 //! Lookup structures built on top of a parsed [`MagiskPolicy`].
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use selinux_parser::{
     android::{AccessVector, MagiskPolicy},
@@ -88,32 +88,17 @@ pub(crate) struct RuleQuery<'q> {
     /// Expand attributes on the other side of the rule into their concrete types.
     pub(crate) expand_other: bool,
     pub(crate) kinds: KindFilter,
-    /// Accepted classes, matched with [`term_matches`]; empty means any.
+    /// Accepted classes; empty means any.
     pub(crate) classes: &'q [&'q str],
-    /// Required permissions (any of them), matched with [`term_matches`]; empty means any.
+    /// Required permissions (any of them); empty means any.
     pub(crate) perms: &'q [&'q str],
 }
 
 impl RuleQuery<'_> {
     fn accepts(&self, rule: &AccessVector<'_>) -> bool {
         self.kinds.accepts(rule.kind)
-            && (self.classes.is_empty() || self.classes.iter().any(|c| term_matches(c, rule.class)))
-            && (self.perms.is_empty()
-                || self
-                    .perms
-                    .iter()
-                    .any(|p| rule.perms.iter().any(|perm| term_matches(p, perm))))
-    }
-}
-
-/// Matches a user search term against a class or permission name.
-///
-/// A term matches names starting with it (`exec` matches `execute` and
-/// `execute_no_trans`); a trailing `$` requires an exact match (`file$`).
-pub(crate) fn term_matches(term: &str, name: &str) -> bool {
-    match term.strip_suffix('$') {
-        Some(exact) => name == exact,
-        None => name.starts_with(term),
+            && (self.classes.is_empty() || self.classes.contains(&rule.class))
+            && (self.perms.is_empty() || self.perms.iter().any(|p| rule.perms.contains(p)))
     }
 }
 
@@ -194,6 +179,8 @@ pub(crate) struct PolicyIndex {
     pub(crate) names: Vec<&'static str>,
     /// Every object class used in access vectors, sorted.
     pub(crate) classes: Vec<&'static str>,
+    /// class -> permissions used with it in access vectors
+    class_perms: BTreeMap<&'static str, BTreeSet<&'static str>>,
     pub(crate) rule_count: usize,
 }
 
@@ -201,12 +188,15 @@ impl PolicyIndex {
     pub(crate) fn new(policy: &'static MagiskPolicy<'static>) -> Self {
         let mut by_source: HashMap<_, Vec<_>> = HashMap::new();
         let mut by_target: HashMap<_, Vec<_>> = HashMap::new();
-        let mut classes = BTreeSet::new();
+        let mut class_perms: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
         let mut rule_count = 0;
         for rule in policy.access_vectors.values().flatten() {
             by_source.entry(rule.source).or_default().push(rule);
             by_target.entry(rule.target).or_default().push(rule);
-            classes.insert(rule.class);
+            class_perms
+                .entry(rule.class)
+                .or_default()
+                .extend(rule.perms.iter().copied());
             rule_count += 1;
         }
 
@@ -239,9 +229,21 @@ impl PolicyIndex {
             attribute_types,
             attributes,
             names,
-            classes: classes.into_iter().collect(),
+            classes: class_perms.keys().copied().collect(),
+            class_perms,
             rule_count,
         }
+    }
+
+    /// Permissions used with the classes matching `classes` (all classes if empty), sorted.
+    pub(crate) fn perms_of(&self, classes: &[&str]) -> Vec<&'static str> {
+        let perms: BTreeSet<_> = self
+            .class_perms
+            .iter()
+            .filter(|(class, _)| classes.is_empty() || classes.contains(class))
+            .flat_map(|(_, perms)| perms.iter().copied())
+            .collect();
+        perms.into_iter().collect()
     }
 
     pub(crate) fn policy(&self) -> &'static MagiskPolicy<'static> {
@@ -362,6 +364,69 @@ impl PolicyIndex {
         hits
     }
 
+    /// `name` if it is a type, or its concrete types if it is an attribute.
+    fn concrete<'s>(&'s self, name: &'static &'static str) -> &'s [&'static str] {
+        if self.policy.attributes.contains(*name) {
+            self.types_of(name)
+        } else {
+            std::slice::from_ref(name)
+        }
+    }
+
+    /// Concrete targets on which every one of `sources` holds all of `perms` (matched
+    /// through `allow` rules on `classes` (empty means any).
+    ///
+    /// Permissions are merged across rules and classes; attributes on the target side
+    /// are expanded. With `via_attributes`, rules written on the attributes of a source
+    /// count too. Sorted; empty if a source is unknown.
+    pub(crate) fn common_targets(
+        &self,
+        sources: &[&str],
+        classes: &[&str],
+        perms: &[&str],
+        via_attributes: bool,
+    ) -> Vec<&'static str> {
+        let mut common: Option<HashSet<&'static str>> = None;
+        for source in sources {
+            let Some(source) = self.intern(source) else {
+                return Vec::new();
+            };
+            // Bit i set: the source holds `perms[i]` on the target.
+            let mut granted: HashMap<&'static str, u128> = HashMap::new();
+            for name in self.rule_names(source, via_attributes) {
+                for rule in self.rules_with(Side::Source, name) {
+                    if rule.kind != AccessVectorKind::Allow
+                        || !(classes.is_empty() || classes.contains(&rule.class))
+                    {
+                        continue;
+                    }
+                    // shortcut: at most 128 permissions, plenty for one query.
+                    let mask = perms
+                        .iter()
+                        .take(128)
+                        .enumerate()
+                        .filter(|(_, p)| rule.perms.contains(*p))
+                        .fold(0, |mask, (i, _)| mask | 1 << i);
+                    for &target in self.concrete(&rule.target) {
+                        *granted.entry(target).or_default() |= mask;
+                    }
+                }
+            }
+            let full = (0..perms.len().min(128)).fold(0u128, |mask, i| mask | 1 << i);
+            let targets = granted
+                .into_iter()
+                .filter(|(_, mask)| *mask == full)
+                .map(|(target, _)| target);
+            common = Some(match common {
+                None => targets.collect(),
+                Some(common) => targets.filter(|t| common.contains(t)).collect(),
+            });
+        }
+        let mut common: Vec<_> = common.unwrap_or_default().into_iter().collect();
+        common.sort_unstable();
+        common
+    }
+
     /// `type_transition` rules where `name` (or one of its attributes) appears anywhere.
     pub(crate) fn transitions_involving(&self, name: &str) -> Vec<Transition> {
         let Some(subject) = self.intern(name) else {
@@ -431,7 +496,7 @@ impl PolicyIndex {
 mod tests {
     use selinux_parser::{ParserExt, android::MagiskPolicyParser};
 
-    use super::{Direction, HitName, KindFilter, PolicyIndex, RuleQuery, Side, term_matches};
+    use super::{Direction, HitName, KindFilter, PolicyIndex, RuleQuery, Side};
 
     const POLICY: &str = "\
 attribute domain
@@ -515,7 +580,7 @@ type_transition shell shell_exec process app
     fn filters_apply_to_kind_class_and_perms() {
         let index = index();
         let mut q = query("shell_exec", Direction::Target);
-        q.perms = &["exec"];
+        q.perms = &["execute"];
         assert_eq!(index.query(&q).len(), 1);
 
         q.kinds.dontaudit = true;
@@ -551,16 +616,45 @@ type_transition shell shell_exec process app
     }
 
     #[test]
-    fn term_is_a_prefix() {
-        assert!(term_matches("cre", "create"));
-        assert!(term_matches("exec", "execute_no_trans"));
-        assert!(term_matches("file", "filesystem"));
-        assert!(!term_matches("trans", "execute_no_trans"));
-    }
-
-    #[test]
-    fn dollar_forces_exact_match() {
-        assert!(term_matches("file$", "file"));
-        assert!(!term_matches("file$", "filesystem"));
+    fn common_targets_merge_rules_and_expand_attributes() {
+        let policy = "\
+attribute domain
+attribute data_type
+type a { domain }
+type b { domain }
+type c { domain }
+type d1 { data_type }
+type d2 { data_type }
+allow a d1 dir { read }
+allow a d1 dir { write }
+allow b data_type dir { read write }
+allow domain d2 dir { read write }
+allow c d1 dir { read }
+dontaudit c d1 dir { write }
+";
+        let policy = MagiskPolicyParser::parse(policy.as_bytes()).expect("invalid test policy");
+        let index = PolicyIndex::new(Box::leak(Box::new(policy)));
+        let rw = ["read", "write"];
+        assert_eq!(
+            index.common_targets(&["a", "b"], &["dir"], &rw, true),
+            ["d1", "d2"]
+        );
+        assert_eq!(
+            index.common_targets(&["a", "b"], &["dir"], &rw, false),
+            ["d1"]
+        );
+        // `c` can only read `d1`: the dontaudit rule grants nothing.
+        assert_eq!(
+            index.common_targets(&["a", "c"], &["dir"], &rw, true),
+            ["d2"]
+        );
+        assert_eq!(
+            index.common_targets(&["a", "c"], &["dir"], &["read"], true),
+            ["d1", "d2"]
+        );
+        assert_eq!(
+            index.common_targets(&["a", "nope"], &[], &[], true),
+            Vec::<&str>::new()
+        );
     }
 }
