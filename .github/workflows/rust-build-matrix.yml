@@ -1,0 +1,11 @@
+name: Rust - Build
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+jobs:
+  build-release:
+    uses: cocool97/action_templates/.github/workflows/rust-build-matrix.yml@main

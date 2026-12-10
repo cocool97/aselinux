@@ -1,0 +1,81 @@
+name: Rust - Release creation
+
+on:
+  release:
+    types: [created]
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  # Upload the artifacts to the release.
+  contents: write
+
+jobs:
+  release-linux:
+    name: Linux - Build and Publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: cocool97/action_templates/.github/actions/rust-setup@main
+
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: cargo install cargo-deb
+
+      - name: Build release
+        run: cargo build -p segui --release
+
+      - name: Rename binary
+        run: cp target/release/segui target/release/segui-linux
+
+      - name: Build DEB package
+        run: cargo deb -p segui
+
+      - name: Upload Linux artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/debian/*.deb
+            target/release/segui-linux
+
+  release-macos:
+    name: macOS - Build Binary
+    runs-on: macos-latest
+
+    steps:
+      - uses: cocool97/action_templates/.github/actions/rust-setup@main
+
+      - uses: actions/checkout@v4
+
+      - name: Build release
+        run: cargo build -p segui --release
+
+      - name: Rename binary
+        run: cp target/release/segui target/release/segui-macos
+
+      - name: Upload macOS binary
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/release/segui-macos
+
+  release-windows:
+    name: Windows - Build Binary
+    runs-on: windows-latest
+
+    steps:
+      - uses: cocool97/action_templates/.github/actions/rust-setup@main
+
+      - uses: actions/checkout@v4
+
+      - name: Build release
+        run: cargo build -p segui --release
+
+      - name: Rename binary
+        run: Rename-Item -Path target/release/segui.exe -NewName segui-windows.exe
+
+      - name: Upload Windows binary
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/release/segui-windows.exe
